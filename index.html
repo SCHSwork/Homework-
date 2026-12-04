@@ -496,7 +496,7 @@ function renderKpis(hist) {
   const sites = [...(hist.site || []), ...(hist.light || [])];
   const okMs = all.filter(p => p.s !== "bad").map(p => p.ms);
   const first = Math.min(...all.map(p => p.t));
-  const open = store.get("gn-incidents", []).filter(i => !i.end).length;
+  const open = withExact(store.get("gn-incidents", [])).filter(i => !i.end).length;
   const k = [
     ["Site uptime", uptime(sites) == null ? "–" : uptime(sites).toFixed(2) + "%", upColor(uptime(sites))],
     ["All services", uptime(all) == null ? "–" : uptime(all).toFixed(2) + "%", upColor(uptime(all))],
@@ -516,6 +516,7 @@ async function loadHomeLive() {
   await loadLatestServerVer();
   try { const r = await timedFetch("https://data.learnresearch.org/api/status"); homeLive = r.res.ok ? { ...JSON.parse(r.text), at: Date.now() } : null; } catch { homeLive = null; }
   renderHomeServer(store.get("gn-status-hist", {}));
+  if (homeLive && homeLive.outages) { renderIncidents(); renderKpis(store.get("gn-status-hist", {})); }
 }
 function renderHomeServer(hist) {
   const el = $("#homeKpis");
@@ -537,7 +538,7 @@ function renderHomeServer(hist) {
   // A gap of more than GAP_MS between checks ends the run: nobody was watching then.
   let since = null, sinceNote = "";
   if (last) { for (let i = h.length - 1; i >= 0; i--) { if ((h[i].s === "bad") !== down) break; if (i < h.length - 1 && h[i + 1].t - h[i].t > GAP_MS) break; since = h[i].t; } }
-  const homeInc = m.incidents.filter(i => i.id === "home");
+  const homeInc = withExact(m.incidents).filter(i => i.id === "home");
   if (down) {
     // Down since the first check that found it down after the last time anything
     // (this browser, the server monitor, the server itself) saw it working. If
@@ -561,7 +562,7 @@ function renderHomeServer(hist) {
     ["Uptime, 7 days", pct(up(7)), upColor(up(7))],
     ["Uptime, 30 days", pct(up(30)), upColor(up(30))],
     ["Response", last && !down ? Math.round(last.ms) + " ms" : "–"],
-    ["Outages, 30 days", m.incidents.filter(i => i.id === "home" && i.start > Date.now() - 30 * 864e5).length]
+    ["Outages, 30 days", homeInc.filter(i => i.start > Date.now() - 30 * 864e5).length]
   ];
   if (homeLive) k.push(
     ["Online via server", (homeLive.onlineHere ?? 0).toLocaleString()],
@@ -635,6 +636,22 @@ function lastSeenUp(id, hist) {
   if (id === "home" && homeLive && homeLive.at) t = Math.max(t, homeLive.at);
   return t;
 }
+// The GN 2.0 Server's own outage log (/api/status "outages"): exact start and end
+// times, recorded by the server itself, including while nobody was checking. Read
+// live from the server, or from the monitor's last copy of it when the server is off.
+// Where it covers an outage, it replaces what this browser or the monitor guessed.
+let serverLatest = null;
+function exactOutages() {
+  const src = (homeLive && homeLive.outages) || (serverLatest && serverLatest.status && serverLatest.status.outages) || [];
+  return src.filter(o => o && (o.id === "home" || o.id === "mc") && o.start)
+    .map(o => ({ id: o.id, name: o.id === "mc" ? "GN Craft (Minecraft)" : "GN 2.0 Server", start: o.start, end: o.end || null, why: o.why || "", exact: true }));
+}
+function withExact(incs) {
+  const ex = exactOutages();
+  if (!ex.length) return incs;
+  const covered = i => ex.some(o => o.id === i.id && i.start <= (o.end || Date.now()) + GAP_MS && (i.end || Date.now()) >= o.start - GAP_MS);
+  return [...incs.filter(i => !((i.id === "home" || i.id === "mc") && covered(i))), ...ex].sort((a, b) => a.start - b.start);
+}
 function trackIncidents(results) {
   const inc = store.get("gn-incidents", []);
   SERVICES.forEach((s, i) => {
@@ -646,10 +663,10 @@ function trackIncidents(results) {
   renderIncidents();
 }
 function renderIncidents() {
-  const inc = store.get("gn-incidents", []).slice().reverse();
+  const inc = withExact(store.get("gn-incidents", [])).slice().reverse();
   $("#incidents").innerHTML = inc.length ? `<table><tr><th>Service</th><th>Started</th><th>Length</th><th class="hide">Reason</th></tr>` +
     inc.slice(0, 15).map(i => `<tr><td>${esc(i.name)}</td><td>${fmtTime(i.start)}</td>
-      <td>${i.end ? (i.unwatched ? "at least " : "") + dur(i.end - i.start) : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
+      <td>${i.end ? (i.unwatched ? "at least " : "") + dur(i.end - i.start) + (i.exact ? ' <small style="color:var(--muted)">(exact, from the server)</small>' : "") : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
     : `<div class="empty">No outages recorded. Nice.</div>`;
 }
 // Removes every outage and down check from this browser's history (e.g. after testing). Good checks and benchmarks stay.
@@ -680,6 +697,7 @@ async function loadServer() {
     const series = {};
     for (const [t, row] of raw.checks) for (const [id, [st, ms]] of Object.entries(row)) (series[id] ||= []).push({ t, s: STATE[st], ms });
     server = { series, daily, incidents, library, since: meta.first, last: meta.last, runs: meta.runs };
+    serverLatest = await get("server-latest.json").catch(() => serverLatest);
   } catch (e) { serverErr = e === 404 ? "not set up yet" : "couldn't load"; }
 }
 function browserModel() {
@@ -728,7 +746,7 @@ function lineChart(lines, opts = {}) {
     <div class="legend">${lines.map(l => `<span><i class="sw" style="background:${l.color}"></i>${l.name}</span>`).join("")}</div>`;
 }
 function renderLongterm() {
-  const src = $("#srcSel").value, m = src === "server" ? server : browserModel();
+  const src = $("#srcSel").value; let m = src === "server" ? server : browserModel();
   if (src === "server" && !server) {
     $("#srcInfo").textContent = "";
     $("#longterm").innerHTML = serverErr === "not set up yet"
@@ -737,6 +755,7 @@ function renderLongterm() {
     return;
   }
   if (!m.since) { $("#srcInfo").textContent = ""; $("#longterm").innerHTML = `<div class="empty">No history yet.</div>`; return; }
+  m = { ...m, incidents: withExact(m.incidents) };
   $("#srcInfo").textContent = `Tracking since ${fmtTime(m.since)}` + (m.last ? ` · last check ${ago(m.last)}` : "") + (m.runs ? ` · ${m.runs.toLocaleString()} runs` : "") + ".";
 
   // 90-day bars
