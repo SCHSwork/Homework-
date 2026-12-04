@@ -523,7 +523,9 @@ function renderHomeServer(hist) {
   if (!el) return;
   const h = hist.home || [], last = h[h.length - 1];
   let m; try { m = server || browserModel(); } catch { m = browserModel(); }
-  const up = d => { const u = windowUptime(m, "home", d); return u == null && d === 1 ? uptime(h) : u; };
+  // With the server's own outage log, uptime is worked out from its exact downtime
+  const exactUp = (id, d) => exactOutages().some(o => o.id === id) ? Math.max(0, 100 - downtime(withExact(m.incidents), id, d) / (d * 864e5) * 100) : null;
+  const up = d => { const x = exactUp("home", d); if (x != null) return x; const u = windowUptime(m, "home", d); return u == null && d === 1 ? uptime(h) : u; };
   const down = last && last.s === "bad";
   const inMaint = last && last.s === "maint";
   $("#homeDot").className = "dot " + (!last ? "" : down ? "bad" : last.s === "warn" || inMaint ? "warn" : "ok");
@@ -588,7 +590,7 @@ function renderMc(hist, m) {
   const up = mc ? mc.online : last ? last.s === "ok" || last.s === "warn" : null;
   $("#mcDot").className = "dot " + (up == null ? "" : inMaint ? "warn" : up ? "ok" : "bad");
   $("#mcAddr").textContent = "Java: mc.learnresearch.org";
-  const u = d => { const x = windowUptime(m, "mc", d); return x == null && d === 1 ? uptime(h) : x; };
+  const u = d => { const e = exactOutages().some(o => o.id === "mc") ? Math.max(0, 100 - downtime(withExact(m.incidents), "mc", d) / (d * 864e5) * 100) : null; if (e != null) return e; const x = windowUptime(m, "mc", d); return x == null && d === 1 ? uptime(h) : x; };
   const pct = x => x == null ? "–" : (x >= 99.995 ? "100" : x.toFixed(2)) + "%";
   const small = t => ` <small style="display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:2px">${t}</small>`;
   const k = [
@@ -666,7 +668,7 @@ function renderIncidents() {
   const inc = withExact(store.get("gn-incidents", [])).slice().reverse();
   $("#incidents").innerHTML = inc.length ? `<table><tr><th>Service</th><th>Started</th><th>Length</th><th class="hide">Reason</th></tr>` +
     inc.slice(0, 15).map(i => `<tr><td>${esc(i.name)}</td><td>${fmtTime(i.start)}</td>
-      <td>${i.end ? (i.unwatched ? "at least " : "") + dur(i.end - i.start) + (i.exact ? ' <small style="color:var(--muted)">(exact, from the server)</small>' : "") : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
+      <td>${i.end ? (i.unwatched ? "at least " : "") + dur(i.end - i.start) + (i.exact ? ' <small style="color:var(--muted)">(recorded by the server)</small>' : "") : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
     : `<div class="empty">No outages recorded. Nice.</div>`;
 }
 // Removes every outage and down check from this browser's history (e.g. after testing). Good checks and benchmarks stay.
