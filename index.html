@@ -292,13 +292,14 @@ function renderServices() {
     const h = hist[s.id] || [];
     const last = h[h.length - 1];
     const state = last ? last.s : "";
+    const h24 = h.filter(p => p.t > Date.now() - 864e5), u24 = uptime(h24);
     const ms = last ? last.s === "maint" ? "maintenance" : (last.s === "bad" || (last.s === "warn" && last.e) ? (last.e || "down") : Math.round(last.ms) + " ms") : "…";
     const bars = h.slice(-30).map(p => `<i class="${p.s}" style="height:${p.s === "bad" || p.s === "maint" ? 22 : Math.max(4, Math.min(22, p.ms / 80))}px"></i>`).join("");
     return `<div class="row"><span class="dot ${state}"></span>
       <div class="name">${s.name}<small>${s.probes ? (last && last.n ? last.n + (last.n === 1 ? " repo" : " repos") + " · " : "") + "game files" : new URL(s.url).host}</small></div>
       <div class="spark" title="Last 30 checks">${bars}</div>
       <div class="ms">${ms}</div>
-      <div class="up" style="color:${upColor(uptime(h))}" title="Uptime over ${h.length} checks">${uptime(h) == null ? "–" : uptime(h).toFixed(1) + "%"}</div></div>`;
+      <div class="up" style="color:${upColor(u24)}" title="Uptime over this browser's ${h24.length} checks in the last 24 hours">${u24 == null ? "–" : u24.toFixed(1) + "%"}</div></div>`;
   }).join("");
 }
 
@@ -358,6 +359,7 @@ async function checkAll() {
   // Planned maintenance: the GN 2.0 Server being off is expected, not an outage
   SERVICES.forEach((s, i) => { if ((s.id === "home" || s.id === "mc") && results[i].s === "bad" && maintNow()) results[i] = { ...results[i], s: "maint", e: "maintenance" }; });
   const hist = store.get("gn-status-hist", {});
+  closeStaleIncidents(hist);   // before this check is added, so a long gap since the last one ends any outage seen back then
   const daily = store.get("gn-daily", {});
   SERVICES.forEach((s, i) => {
     const h = hist[s.id] ||= [], prev = h[h.length - 1];
@@ -512,7 +514,7 @@ function renderKpis(hist) {
 let homeLive = null;   // the server's own /api/status
 async function loadHomeLive() {
   await loadLatestServerVer();
-  try { const r = await timedFetch("https://data.learnresearch.org/api/status"); homeLive = r.res.ok ? JSON.parse(r.text) : null; } catch { homeLive = null; }
+  try { const r = await timedFetch("https://data.learnresearch.org/api/status"); homeLive = r.res.ok ? { ...JSON.parse(r.text), at: Date.now() } : null; } catch { homeLive = null; }
   renderHomeServer(store.get("gn-status-hist", {}));
 }
 function renderHomeServer(hist) {
@@ -532,12 +534,18 @@ function renderHomeServer(hist) {
   // This browser's own checks only go back to when you opened the page, so
   // they're the last resort. Up: since the last recorded outage ended, but no
   // earlier than the PC started. Down: since the open outage began.
-  let since = null;
-  if (last) { for (let i = h.length - 1; i >= 0; i--) { if ((h[i].s === "bad") !== down) break; since = h[i].t; } }
+  // A gap of more than GAP_MS between checks ends the run: nobody was watching then.
+  let since = null, sinceNote = "";
+  if (last) { for (let i = h.length - 1; i >= 0; i--) { if ((h[i].s === "bad") !== down) break; if (i < h.length - 1 && h[i + 1].t - h[i].t > GAP_MS) break; since = h[i].t; } }
   const homeInc = m.incidents.filter(i => i.id === "home");
   if (down) {
-    const open = homeInc.filter(i => !i.end).sort((a, b) => a.start - b.start)[0];
-    if (open) since = Math.min(since || Infinity, open.start);
+    // Down since the first check that found it down after the last time anything
+    // (this browser, the server monitor, the server itself) saw it working. If
+    // nothing was checking in between, it went down somewhere in that gap: say so.
+    const upAt = lastSeenUp("home", hist);
+    if (since && upAt >= since) { const after = h.find(p => p.t > upAt && p.t >= since); since = after ? after.t : null; }
+    if (since && upAt && since - upAt > GAP_MS) sinceNote = `at least · last seen up ${fmtTime(upAt)}`;
+    else if (since && !upAt) sinceNote = "at least · first seen down " + fmtTime(since);
   } else if (last) {
     const lastDownEnd = Math.max(0, ...homeInc.map(i => i.end || 0));
     // The PC's own start (not the server program's: updates restart it for a
@@ -548,7 +556,7 @@ function renderHomeServer(hist) {
   }
   const pct = u => u == null ? "–" : (u >= 99.995 ? "100" : u.toFixed(2)) + "%";
   const k = [
-    inMaint ? ["Maintenance", mm ? maintBackIn(mm).replace("should be back", "Back") : "–", "var(--warn)"] : [down ? "Down for" : "Up for", since ? dur(Date.now() - since) : "–", down ? "var(--bad)" : "var(--ok)"],
+    inMaint ? ["Maintenance", mm ? maintBackIn(mm).replace("should be back", "Back") : "–", "var(--warn)"] : [down ? "Down for" : "Up for", (since ? dur(Date.now() - since) : "–") + (sinceNote ? ` <small style="display:block;font-size:12px;font-weight:400;color:var(--muted);margin-top:2px">${esc(sinceNote)}</small>` : ""), down ? "var(--bad)" : "var(--ok)"],
     ["Uptime, 24 h", pct(up(1)), upColor(up(1))],
     ["Uptime, 7 days", pct(up(7)), upColor(up(7))],
     ["Uptime, 30 days", pct(up(30)), upColor(up(30))],
@@ -596,6 +604,37 @@ loadHomeLive();
 setInterval(() => { if (!document.hidden) loadHomeLive(); }, 60000);
 
 /* ---------- Incidents ---------- */
+// This browser only checks while the page is open. If it stopped checking (page
+// closed, phone asleep), it doesn't know what happened after its last check, so
+// an outage it saw is closed at the last check that still saw it down instead of
+// running on until the page is opened again. A check by the server monitor that
+// found the service up also ends it there. If it's still down, the next check
+// opens a new outage from that moment.
+const GAP_MS = 20 * 60000;
+function closeStaleIncidents(hist, now = Date.now()) {
+  const inc = store.get("gn-incidents", []);
+  let changed = false;
+  for (const i of inc) {
+    if (i.end) continue;
+    const seenUp = server && server.series[i.id] ? server.series[i.id].find(p => p.t > i.start && (p.s === "ok" || p.s === "warn")) : null;
+    if (seenUp) { i.end = seenUp.t; changed = true; continue; }
+    const h = (hist[i.id] || []).filter(p => p.t <= now);
+    const lastCheck = h.length ? h[h.length - 1].t : i.start;
+    if (now - lastCheck > GAP_MS) { i.end = Math.max(i.start, lastCheck); i.unwatched = true; changed = true; }
+  }
+  if (changed) store.set("gn-incidents", inc);
+  return changed;
+}
+// The newest time anything saw this service working: this browser's checks, the
+// server monitor's checks, or (for the GN 2.0 Server and GN Craft) the server itself answering
+function lastSeenUp(id, hist) {
+  const isUp = p => p.s === "ok" || p.s === "warn";
+  let t = 0;
+  for (const p of hist[id] || []) if (isUp(p)) t = Math.max(t, p.t);
+  if (server && server.series[id]) for (const p of server.series[id]) if (isUp(p)) t = Math.max(t, p.t);
+  if (id === "home" && homeLive && homeLive.at) t = Math.max(t, homeLive.at);
+  return t;
+}
 function trackIncidents(results) {
   const inc = store.get("gn-incidents", []);
   SERVICES.forEach((s, i) => {
@@ -610,7 +649,7 @@ function renderIncidents() {
   const inc = store.get("gn-incidents", []).slice().reverse();
   $("#incidents").innerHTML = inc.length ? `<table><tr><th>Service</th><th>Started</th><th>Length</th><th class="hide">Reason</th></tr>` +
     inc.slice(0, 15).map(i => `<tr><td>${esc(i.name)}</td><td>${fmtTime(i.start)}</td>
-      <td>${i.end ? dur(i.end - i.start) : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
+      <td>${i.end ? (i.unwatched ? "at least " : "") + dur(i.end - i.start) : '<span class="pill bad">ongoing</span>'}</td><td class="hide">${esc(i.why)}</td></tr>`).join("") + "</table>"
     : `<div class="empty">No outages recorded. Nice.</div>`;
 }
 // Removes every outage and down check from this browser's history (e.g. after testing). Good checks and benchmarks stay.
@@ -1083,11 +1122,13 @@ try {
   if (localStorage.getItem("gn-owner")) document.body.classList.add("owner");
 } catch {}
 try { const v = localStorage.getItem("gn-src"); if (v) $("#srcSel").value = v; } catch {}
+closeStaleIncidents(store.get("gn-status-hist", {}));
 renderServices();
 renderKpis(store.get("gn-status-hist", {}));
 renderLongterm();
-loadServer().then(renderLongterm);
-setInterval(() => loadServer().then(renderLongterm), 5 * 60 * 1000);
+const afterServer = () => { if (closeStaleIncidents(store.get("gn-status-hist", {}))) { renderIncidents(); renderKpis(store.get("gn-status-hist", {})); } renderLongterm(); };
+loadServer().then(afterServer);
+setInterval(() => loadServer().then(afterServer), 5 * 60 * 1000);
 renderIncidents();
 renderBenchHist();
 checkAll();
