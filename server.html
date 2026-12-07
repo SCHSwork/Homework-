@@ -288,12 +288,25 @@ async function ping() {
 
 /* ---------- Status ---------- */
 let gameNames = null;
+// Names for every game on GN 2.0: the main library, plus GN originals (100000+),
+// UBZone (300000+), Selenite (400000+), 55GMS (500000+), BCHS (600000+),
+// Radon (700000+) and washed games from other collections (990000+)
 async function loadNames() {
-  try {
-    const r = await fetch("https://cdn.jsdelivr.net/gh/freebuisness/assets@main/zones.json");
-    const list = await r.json();
-    gameNames = Object.fromEntries(list.map(z => [String(z.id), z.name]));
-  } catch { gameNames = {}; }
+  const SITE = "https://schswork.github.io/math/config/";
+  const lists = [
+    "https://cdn.jsdelivr.net/gh/freebuisness/assets@main/zones.json",
+    "https://raw.githubusercontent.com/SCHSwork/GN-originals/main/games.json",
+    ...["ubzone", "selenite", "55gms", "bchs", "radon"].map(k => SITE + k + "-games.json"),
+    SITE + "library-washed.json"
+  ];
+  gameNames = {};
+  const got = await Promise.all(lists.map(u => fetch(u).then(r => r.ok ? r.json() : null).catch(() => null)));
+  for (const d of got) {
+    if (!d) continue;
+    const games = Array.isArray(d) ? d : d.games;
+    if (Array.isArray(games)) { for (const z of games) if (z && z.id != null && z.name && !gameNames[z.id]) gameNames[String(z.id)] = z.name; }
+    else if (games) { for (const [id, z] of Object.entries(games)) if (z && z.name && !gameNames[id]) gameNames[id] = z.name; }
+  }
 }
 async function loadStatus() {
   let s;
