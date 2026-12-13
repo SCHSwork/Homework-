@@ -949,7 +949,10 @@ async function downloadTest(site) {
 function frameTest(site) {
   return new Promise((resolve, reject) => {
     const f = document.createElement("iframe");
-    f.style.cssText = "position:fixed;left:-9999px;width:1280px;height:800px;border:0;visibility:hidden";
+    // On screen but invisible and behind everything: browsers stop drawing frames from
+    // another site (status.learnresearch.org testing schswork.github.io) that are
+    // hidden or off screen, so they'd never get their games up
+    f.style.cssText = "position:fixed;left:0;top:0;width:1280px;height:800px;border:0;opacity:.001;pointer-events:none;z-index:-1";
     f.setAttribute("sandbox", "allow-scripts allow-same-origin");
     const t0 = performance.now();
     // If this tab goes to the background, the browser stops drawing the hidden frame,
@@ -959,20 +962,24 @@ function frameTest(site) {
     document.addEventListener("visibilitychange", onVis);
     // Gave up: note what the page was showing instead, so the log says why
     const seen = () => { try { const d = f.contentDocument, c = d.querySelector(site.ready.split(" ")[0]);
-        return c ? (c.textContent.trim().slice(0, 60) || "game list empty") : (d.body.innerText.trim().replace(/\s+/g, " ").slice(0, 80) || "blank page"); } catch { return "can't read the page"; } };
-    const timer = setTimeout(() => { clearInterval(poll); document.removeEventListener("visibilitychange", onVis); const saw = seen(); f.remove(); load == null ? reject(new Error("timeout")) : resolve({ load, games: null, hidden: wasHidden, saw }); }, 20000);
+        return c ? (c.textContent.trim().slice(0, 60) || "game list empty") : (d.body.innerText.trim().replace(/\s+/g, " ").slice(0, 80) || "blank page"); } catch { return "can't read the page (it's on another site, and it didn't say its games were up)"; } };
+    const timer = setTimeout(() => { clearInterval(poll); removeEventListener("message", onMsg); document.removeEventListener("visibilitychange", onVis); const saw = seen(); f.remove(); load == null ? reject(new Error("timeout")) : resolve({ load, games: null, hidden: wasHidden, saw }); }, 20000);
     // The load event can fire before a site has fetched its game list (GN 2.0 does
     // that afterwards), so also time how long until game cards are on screen.
     // Both sites are on the same origin as this page, so the frame can be read.
     let load = null;
-    const done = games => { clearTimeout(timer); clearInterval(poll); document.removeEventListener("visibilitychange", onVis); setTimeout(() => f.remove(), 50); resolve({ load, games, hidden: wasHidden }); };
+    // From another site the frame can't be read, so the site itself says when its
+    // games are on screen (both sites post {gnBench: "games"} when opened with ?gnbench)
+    const onMsg = e => { if (e.source === f.contentWindow && e.data && e.data.gnBench === "games") done(performance.now() - t0); };
+    addEventListener("message", onMsg);
+    const done = games => { removeEventListener("message", onMsg); clearTimeout(timer); clearInterval(poll); document.removeEventListener("visibilitychange", onVis); setTimeout(() => f.remove(), 50); resolve({ load, games, hidden: wasHidden }); };
     const poll = setInterval(() => {
       let n = 0;
       try { n = f.contentDocument?.querySelectorAll(site.ready).length || 0; } catch { }
       if (n > 0) done(performance.now() - t0);
     }, 25);
     f.onload = () => { load = performance.now() - t0; try { f.contentDocument; } catch { done(null); } };
-    f.src = bust(site.url);
+    f.src = bust(site.url + (site.url.includes("?") ? "&" : "?") + "gnbench=1");
     document.body.appendChild(f);
   });
 }
