@@ -178,7 +178,7 @@ body:not(.owner) .owner-only{display:none!important}
       </select>
       <button id="runBench">Run benchmark</button>
     </div>
-    <div class="sub" style="margin-top:8px"><b>Download</b> fetches the page plus its own CSS/JS with caching off. <b>Full load</b> opens the real site in a hidden frame and times its load event. <b>Games on screen</b> times how long until it has actually drawn game cards, which is what you notice. GN 2.0 fires its load event before it has even fetched its game list, so "full load" flatters it.</div>
+    <div class="sub" style="margin-top:8px"><b>Download</b> fetches the page plus its own CSS/JS with caching off. <b>Full load</b> opens the real site in a hidden frame and times its load event. <b>Games on screen</b> times how long until it has actually drawn game cards, which is what you notice. Keep this tab in front while it runs: browsers pause background tabs, so it waits for you to come back. GN 2.0 fires its load event before it has even fetched its game list, so "full load" flatters it.</div>
     <div class="cards" id="benchCards"></div>
     <div class="verdict" id="verdict"></div>
     <div class="log" id="benchLog"></div>
@@ -952,12 +952,20 @@ function frameTest(site) {
     f.style.cssText = "position:fixed;left:-9999px;width:1280px;height:800px;border:0;visibility:hidden";
     f.setAttribute("sandbox", "allow-scripts allow-same-origin");
     const t0 = performance.now();
-    const timer = setTimeout(() => { clearInterval(poll); f.remove(); load == null ? reject(new Error("timeout")) : resolve({ load, games: null }); }, 30000);
+    // If this tab goes to the background, the browser stops drawing the hidden frame,
+    // so a site never gets its games on screen: that round doesn't count (see runBench)
+    let wasHidden = document.hidden;
+    const onVis = () => { if (document.hidden) wasHidden = true; };
+    document.addEventListener("visibilitychange", onVis);
+    // Gave up: note what the page was showing instead, so the log says why
+    const seen = () => { try { const d = f.contentDocument, c = d.querySelector(site.ready.split(" ")[0]);
+        return c ? (c.textContent.trim().slice(0, 60) || "game list empty") : (d.body.innerText.trim().replace(/\s+/g, " ").slice(0, 80) || "blank page"); } catch { return "can't read the page"; } };
+    const timer = setTimeout(() => { clearInterval(poll); document.removeEventListener("visibilitychange", onVis); const saw = seen(); f.remove(); load == null ? reject(new Error("timeout")) : resolve({ load, games: null, hidden: wasHidden, saw }); }, 20000);
     // The load event can fire before a site has fetched its game list (GN 2.0 does
     // that afterwards), so also time how long until game cards are on screen.
     // Both sites are on the same origin as this page, so the frame can be read.
     let load = null;
-    const done = games => { clearTimeout(timer); clearInterval(poll); setTimeout(() => f.remove(), 50); resolve({ load, games }); };
+    const done = games => { clearTimeout(timer); clearInterval(poll); document.removeEventListener("visibilitychange", onVis); setTimeout(() => f.remove(), 50); resolve({ load, games, hidden: wasHidden }); };
     const poll = setInterval(() => {
       let n = 0;
       try { n = f.contentDocument?.querySelectorAll(site.ready).length || 0; } catch { }
@@ -1013,9 +1021,21 @@ $("#runBench").onclick = async () => {
               log(`${SITES[k].name} download #${i}: ${Math.round(r.ms)} ms, ${kb(r.bytes)}`); }
         catch (e) { errs++; log(`${SITES[k].name} download #${i}: ${e.message}`); }
       }
+      // Browsers pause background tabs, which would stall or skew the timing:
+      // wait until this tab is in front again before each round
+      if (document.hidden) {
+        btn.textContent = "Paused: come back to this tab";
+        await new Promise(r => { const on = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", on); r(); } }; document.addEventListener("visibilitychange", on); });
+        btn.textContent = `${SITES[k].name} ${i}/${rounds}…`;
+      }
       if (mode !== "fetch") {
-        try { const r = await frameTest(SITES[k]); if (r.load != null) fr.push(r.load); if (r.games != null) gs.push(r.games);
-              log(`${SITES[k].name} full load #${i}: load event ${r.load == null ? "–" : Math.round(r.load) + " ms"}, games on screen ${r.games == null ? "never" : Math.round(r.games) + " ms"}`); }
+        try { let r = await frameTest(SITES[k]);
+              if (r.hidden) { log(`${SITES[k].name} full load #${i}: this tab was in the background, so it doesn't count. Running it again…`);
+                if (document.hidden) { btn.textContent = "Paused: come back to this tab"; await new Promise(res2 => { const on = () => { if (!document.hidden) { document.removeEventListener("visibilitychange", on); res2(); } }; document.addEventListener("visibilitychange", on); }); btn.textContent = `${SITES[k].name} ${i}/${rounds}…`; }
+                r = await frameTest(SITES[k]); }
+              if (r.hidden) { log(`${SITES[k].name} full load #${i}: skipped (tab in the background again)`); continue; }
+              if (r.load != null) fr.push(r.load); if (r.games != null) gs.push(r.games);
+              log(`${SITES[k].name} full load #${i}: load event ${r.load == null ? "–" : Math.round(r.load) + " ms"}, games on screen ${r.games == null ? "never (after 20 s it showed: " + (r.saw || "?") + ")" : Math.round(r.games) + " ms"}`); }
         catch (e) { errs++; log(`${SITES[k].name} full load #${i}: ${e.message}`); }
       }
     }
