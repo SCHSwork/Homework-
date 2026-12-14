@@ -174,7 +174,7 @@ body.down .off{display:block}
   </section>
 
   <section>
-    <h2>Most played today <span class="sub">on GN 2.0, counted by the server</span></h2>
+    <h2>Most played of all time <span class="sub">on GN 2.0, counted by the server since November 2026</span></h2>
     <div id="plays"><div class="empty">Loading…</div></div>
   </section>
 
@@ -204,7 +204,7 @@ async function savedCopy() {
   try { const r = await fetch(SAVED_URL + "?_=" + Math.floor(Date.now() / 60000), { cache: "no-store" }); if (r.ok) { saved = await r.json(); savedAt = Date.now(); } } catch {}
   return saved;
 }
-const SAVED_PART = { "/api/status": "status", "/api/history": "history", "/api/game-health": "gameHealth", "/api/plays?period=day": "plays" };
+const SAVED_PART = { "/api/status": "status", "/api/history": "history", "/api/game-health": "gameHealth", "/api/plays?period=year": "plays" };
 let usingSaved = false;
 function showSavedNote() {
   const el = $("#savedNote");
@@ -432,12 +432,12 @@ async function loadReach() {
 /* ---------- Plays ---------- */
 async function loadPlays() {
   let p;
-  try { p = (await get("/api/plays?period=day")).data; } catch { return; }
+  try { p = (await get("/api/plays?period=year")).data; } catch { return; }
   if (!gameNames) await loadNames();
   const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 10);
   $("#plays").innerHTML = top.length
     ? `<table><tr><th>Game</th><th style="text-align:right">Plays</th></tr>${top.map(([id, n]) => `<tr><td>${esc(gameNames[id] || "Game " + id)}</td><td class="n">${num(n)}</td></tr>`).join("")}</table>`
-    : '<div class="empty">No plays counted yet today.</div>';
+    : '<div class="empty">No plays counted yet.</div>';
 }
 
 loadMaint(); setInterval(loadMaint, 60000);

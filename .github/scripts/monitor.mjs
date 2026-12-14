@@ -175,7 +175,7 @@ write("library.json", lib);
 
 // GN 2.0 Server stats, saved here (off Lincoln's PC) so the server page can
 // still show the last known numbers when the server is off.
-//   server-latest.json  the newest status, last 24 h in 10-minute buckets, game health, today's plays
+//   server-latest.json  the newest status, last 24 h in 10-minute buckets, game health, all-time plays
 //   server-daily.json   one summary per day, kept forever
 const homeIdx = SERVICES.findIndex(s => s.id === "home");
 if (homeIdx >= 0 && results[homeIdx].s !== 2) {
@@ -183,7 +183,7 @@ if (homeIdx >= 0 && results[homeIdx].s !== 2) {
     try { const r = await fetch("https://data.learnresearch.org" + p, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { "user-agent": "GN-Status-Monitor" } }); return r.ok ? await r.json() : null; }
     catch { return null; }
   };
-  const [status, hist, gameHealth, plays] = await Promise.all(["/api/status", "/api/history", "/api/game-health", "/api/plays?period=day"].map(get));
+  const [status, hist, gameHealth, plays] = await Promise.all(["/api/status", "/api/history", "/api/game-health", "/api/plays?period=year"].map(get));
   if (status) {
     // Per-minute history added up into 10-minute buckets (keeps this file small)
     const buckets = {};
