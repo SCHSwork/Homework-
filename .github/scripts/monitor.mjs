@@ -125,7 +125,16 @@ function rollup(checks, id) {
 }
 
 const now = Date.now();
-const results = await Promise.all(SERVICES.map(check));
+// A failed check is tried twice more, 20 seconds apart, before it counts as down:
+// one dropped connection (playit and the home internet both have short hiccups)
+// isn't an outage.
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function checkTwice(s) {
+  let r = await check(s);
+  for (let i = 0; i < 2 && r.s === 2; i++) { await sleep(20000); const again = await check(s); if (again.s !== 2) { r = { ...again, e: `answered on try ${i + 2}` }; break; } r = again; }
+  return r;
+}
+const results = await Promise.all(SERVICES.map(checkTwice));
 
 // Planned maintenance (set in GN 2.0's Owner Panel, Firestore siteStatus/maintenance):
 // the GN 2.0 Server being off then is recorded as 3 (maintenance), not as down.
@@ -155,9 +164,17 @@ for (const d of [day(now), day(now - 864e5)]) {
 write("daily.json", daily);
 
 // Incidents, kept forever (capped).
+// GitHub is supposed to run this every 10 minutes but often skips hours at a time.
+// So a service that was down at one check and up at the next, with more than 30
+// minutes between them, is counted as down for 10 minutes, not the whole gap
+// ("gap": nobody knows exactly when it came back). Down before and after a gap
+// stays one outage.
 const inc = read("incidents.json", []);
+const lastRun = (read("meta.json", {}) || {}).last || 0;
+const GAP_MS = 30 * 60000;
 SERVICES.forEach((s, i) => {
   const open = inc.find(x => x.id === s.id && !x.end);
+  if (open && results[i].s !== 2 && lastRun && now - lastRun > GAP_MS) { open.end = Math.max(open.start, lastRun) + 10 * 60000; open.gap = true; return; }
   if (results[i].s === 2 && !open) inc.push({ id: s.id, name: s.name, start: now, why: results[i].e });
   if (results[i].s !== 2 && open) open.end = now;
 });

@@ -2,7 +2,8 @@ name: Status monitor
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Not on the hour or the 10s: GitHub drops many scheduled runs at busy times like :00
+    - cron: "7,17,27,37,47,57 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -15,7 +16,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
         with:

@@ -22,7 +22,7 @@ Live status and benchmark page for GN 2.0 and GN Light.
 
 ## Server monitor
 
-`.github/workflows/monitor.yml` runs every 10 minutes and saves results to the `status-data` branch: raw checks for 7 days, daily summaries forever, every incident, and daily library counts. To start it right away: **Actions → Status monitor → Run workflow**. GitHub pauses scheduled workflows if a repo has no activity for 60 days; the monitor's own commits keep it active, but if it ever stops, re-enable it from the Actions tab.
+`.github/workflows/monitor.yml` is set to run every 10 minutes (GitHub often runs it much less, sometimes only a few times a day). A failed check is tried twice more, 20 seconds apart, before it counts as down, and a service that was down at one check and fine at the next, with more than 30 minutes between them, counts as down for 10 minutes rather than the whole gap. It and saves results to the `status-data` branch: raw checks for 7 days, daily summaries forever, every incident, and daily library counts. To start it right away: **Actions → Status monitor → Run workflow**. GitHub pauses scheduled workflows if a repo has no activity for 60 days; the monitor's own commits keep it active, but if it ever stops, re-enable it from the Actions tab.
 - **Latest deploys**: newest commit and Actions run for each SCHSwork repo (GitHub public API, cached 5 minutes).
 
 Everything runs in the browser from your own network. Edit `SERVICES`, `SITES` and `REPOS` at the top of the script in `index.html` to change what's tracked.
