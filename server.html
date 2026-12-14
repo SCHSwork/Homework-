@@ -174,7 +174,7 @@ body.down .off{display:block}
   </section>
 
   <section>
-    <h2>Most played of all time <span class="sub">on GN 2.0, counted by the server since November 2026</span></h2>
+    <h2>Most played <span class="sub">on GN 2.0, by plays this week and all time, counted by the server</span></h2>
     <div id="plays"><div class="empty">Loading…</div></div>
   </section>
 
@@ -204,7 +204,7 @@ async function savedCopy() {
   try { const r = await fetch(SAVED_URL + "?_=" + Math.floor(Date.now() / 60000), { cache: "no-store" }); if (r.ok) { saved = await r.json(); savedAt = Date.now(); } } catch {}
   return saved;
 }
-const SAVED_PART = { "/api/status": "status", "/api/history": "history", "/api/game-health": "gameHealth", "/api/plays?period=year": "plays" };
+const SAVED_PART = { "/api/status": "status", "/api/history": "history", "/api/game-health": "gameHealth", "/api/plays?period=year": "plays", "/api/plays?period=week": "playsWeek" };
 let usingSaved = false;
 function showSavedNote() {
   const el = $("#savedNote");
@@ -430,13 +430,19 @@ async function loadReach() {
 }
 
 /* ---------- Plays ---------- */
+// Ranked by plays this week (what people play now) plus all-time plays, so a new
+// game that's busy this week climbs fast. A game needs at least PLAYS_MIN_WEEK
+// plays this week for the week to count extra, so a handful of plays can't put
+// a game near the top.
+const WEEK_WEIGHT = 3, PLAYS_MIN_WEEK = 10;
 async function loadPlays() {
-  let p;
-  try { p = (await get("/api/plays?period=year")).data; } catch { return; }
+  let all, week;
+  try { [all, week] = await Promise.all(["/api/plays?period=year", "/api/plays?period=week"].map(p => get(p).then(r => r.data))); } catch { return; }
   if (!gameNames) await loadNames();
-  const top = Object.entries(p).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const score = id => (all[id] || 0) + ((week[id] || 0) >= PLAYS_MIN_WEEK ? WEEK_WEIGHT * week[id] : 0);
+  const top = Object.keys(all).sort((a, b) => score(b) - score(a) || (all[b] || 0) - (all[a] || 0)).slice(0, 10);
   $("#plays").innerHTML = top.length
-    ? `<table><tr><th>Game</th><th style="text-align:right">Plays</th></tr>${top.map(([id, n]) => `<tr><td>${esc(gameNames[id] || "Game " + id)}</td><td class="n">${num(n)}</td></tr>`).join("")}</table>`
+    ? `<table><tr><th>Game</th><th style="text-align:right">This week</th><th style="text-align:right">All time</th></tr>${top.map(id => `<tr><td>${esc(gameNames[id] || "Game " + id)}</td><td class="n">${num(week[id] || 0)}</td><td class="n">${num(all[id] || 0)}</td></tr>`).join("")}</table>`
     : '<div class="empty">No plays counted yet.</div>';
 }
 

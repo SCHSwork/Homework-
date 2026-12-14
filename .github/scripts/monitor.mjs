@@ -175,7 +175,7 @@ write("library.json", lib);
 
 // GN 2.0 Server stats, saved here (off Lincoln's PC) so the server page can
 // still show the last known numbers when the server is off.
-//   server-latest.json  the newest status, last 24 h in 10-minute buckets, game health, all-time plays
+//   server-latest.json  the newest status, last 24 h in 10-minute buckets, game health, all-time and this week's plays
 //   server-daily.json   one summary per day, kept forever
 const homeIdx = SERVICES.findIndex(s => s.id === "home");
 if (homeIdx >= 0 && results[homeIdx].s !== 2) {
@@ -183,7 +183,7 @@ if (homeIdx >= 0 && results[homeIdx].s !== 2) {
     try { const r = await fetch("https://data.learnresearch.org" + p, { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { "user-agent": "GN-Status-Monitor" } }); return r.ok ? await r.json() : null; }
     catch { return null; }
   };
-  const [status, hist, gameHealth, plays] = await Promise.all(["/api/status", "/api/history", "/api/game-health", "/api/plays?period=year"].map(get));
+  const [status, hist, gameHealth, plays, playsWeek] = await Promise.all(["/api/status", "/api/history", "/api/game-health", "/api/plays?period=year", "/api/plays?period=week"].map(get));
   if (status) {
     // Per-minute history added up into 10-minute buckets (keeps this file small)
     const buckets = {};
@@ -193,7 +193,7 @@ if (homeIdx >= 0 && results[homeIdx].s !== 2) {
       b.msSum += (p.ms || 0) * (p.req || 0); b.online = Math.max(b.online, p.online || 0);
     }
     const points = Object.values(buckets).sort((a, b) => a.t - b.t).map(({ msSum, ...b }) => ({ ...b, ms: b.req ? Math.round(msSum / b.req) : 0 }));
-    write("server-latest.json", { at: now, status, history: { interval: 600000, points }, gameHealth, plays });
+    write("server-latest.json", { at: now, status, history: { interval: 600000, points }, gameHealth, plays, playsWeek });
     const sd = read("server-daily.json", {});
     const d = sd[day(now)] || {};
     Object.assign(d, {
