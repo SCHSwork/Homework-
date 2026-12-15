@@ -1,5 +1,10 @@
-// GN Status monitor: runs from GitHub Actions every 10 minutes and saves history.
+// GN Status monitor: checks everything and saves history.
 // Usage: node monitor.mjs <data-dir>
+// Two places run it: the GN 2.0 Server itself every 10 minutes (a signed copy in
+// SCHSwork/math server/status-monitor.mjs, run with MONITOR_BY=server, which uploads
+// the results here), and GitHub Actions as the backup. GitHub's run does nothing
+// while the server has saved a check in the last 15 minutes, so it only takes over
+// when the server (or the PC it runs on) is down. Keep the two copies the same.
 import fs from "node:fs";
 import path from "node:path";
 
@@ -43,6 +48,14 @@ const SLOW_MS = 1500, TIMEOUT_MS = 15000, RAW_DAYS = 7, MAX_INCIDENTS = 2000;
 fs.mkdirSync(DIR, { recursive: true });
 const read = (f, d) => { try { return JSON.parse(fs.readFileSync(path.join(DIR, f), "utf8")); } catch { return d; } };
 const write = (f, v) => fs.writeFileSync(path.join(DIR, f), JSON.stringify(v));
+const BY = process.env.MONITOR_BY || "github";
+{
+  const m = read("meta.json", {});
+  if (BY !== "server" && m.by === "server" && Date.now() - (m.last || 0) < 15 * 60000) {
+    console.log(`The GN 2.0 Server saved a check ${Math.round((Date.now() - m.last) / 60000)} min ago, so this run has nothing to do.`);
+    process.exit(0);
+  }
+}
 const day = t => new Date(t).toISOString().slice(0, 10);
 
 function countEntries(j) {
@@ -226,7 +239,7 @@ if (homeIdx >= 0 && results[homeIdx].s !== 2) {
 }
 
 const meta = read("meta.json", {});
-write("meta.json", { first: meta.first || now, last: now, runs: (meta.runs || 0) + 1,
+write("meta.json", { first: meta.first || now, last: now, by: BY, runs: (meta.runs || 0) + 1,
   names: Object.fromEntries(SERVICES.map(s => [s.id, s.name])) });
 
 console.log(SERVICES.map((s, i) => `${s.id}: ${["ok", "slow", "DOWN"][results[i].s]} ${results[i].ms}ms ${results[i].e || ""}`).join("\n"));
